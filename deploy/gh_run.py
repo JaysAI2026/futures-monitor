@@ -55,12 +55,22 @@ def main():
 
     cfg = _cfg
     state = ms.load_state()
+    session = requests.Session()
+
+    # 1. 扫描一轮；日线品种突破上轨/跌破下轨时立即推送触轨提醒
+    try:
+        ms.scan_once(cfg, state, session, notify=True)
+    except Exception as e:
+        print(f"扫描异常: {e}")
+    ms.save_state(state)
+
+    # 2. 固定时点汇总播报
     slot = _pick_slot(cfg, state, now, force)
     if slot is None:
-        print("无到点时点（可能已推过或定时延迟超宽限期），退出")
+        print("无到点时点（触轨提醒已在上一步处理），退出")
         return
 
-    title, body = ms.build_push_message(cfg, state, requests.Session())
+    title, body = ms.build_push_message(cfg, state, session, do_scan=False)
 
     limit = cfg.get("scan", {}).get("daily_push_limit", 0)
     if force or ms.push_budget_left(state, limit):
