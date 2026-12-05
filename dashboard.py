@@ -87,9 +87,11 @@ def _do_refresh():
                     time.sleep(0.02)
             return out
 
-        daily = fetch_many(lambda p, s: ms.fetch_daily_kline(f"{p}0", s, DAILY_KEEP))
-        k30 = fetch_many(lambda p, s: ms.fetch_kline(f"{p}0", 30, s))
-        k120 = fetch_many(lambda p, s: ms.fetch_kline(f"{p}0", 120, s))
+        # 用主力具体合约（如 RM2701）取K线，与现价同一合约，避免连续合约错配
+        syms = {p: (products[p].get("sym") or f"{p}0") for p in targets}
+        daily = fetch_many(lambda p, s: ms.fetch_daily_kline(syms[p], s, DAILY_KEEP))
+        k30 = fetch_many(lambda p, s: ms.fetch_kline(syms[p], 30, s))
+        k120 = fetch_many(lambda p, s: ms.fetch_kline(syms[p], 120, s))
         prices = {p: products[p]["price"] for p in targets}
         day_range = {p: (b[-1][2], b[-1][3]) for p, b in daily.items() if b}
         with _lock:
