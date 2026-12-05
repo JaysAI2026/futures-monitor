@@ -2,13 +2,12 @@
 """期货/期权监控 Web 仪表盘 v2（可调参数版）
 
   GET  /                        仪表盘页面
-  GET  /api/data?periods=...&band=..&mult=..&pct=..
+  GET  /api/data?periods=...&band=..&mult=..
                                按参数即时计算（K线缓存TTL 5分钟，过期后台自动刷新）
   POST /api/scan               强制刷新K线（约1分钟）
-  POST /api/iv                 强制刷新OpenVlab百分位（约2分钟）
 
-周期可选：30分钟/2小时/日线/周线/月线（默认日线）
-滑杆：带宽阈值(1~20%,步进0.5,默认4) 振幅倍数(1~20,步进0.5,默认2) IV百分位(0~100,步进5,默认25)
+周期可选：30分钟/2小时/日线/周线/月线（默认2小时/日线/周线）
+滑杆：带宽阈值(1~20%,步进0.5,默认4) 振幅倍数(1~20,步进0.5,默认2)
 """
 import copy
 import json
@@ -35,7 +34,7 @@ PERIOD_LABELS = dict(PERIOD_LIST)
 _lock = threading.Lock()
 _cache = {"daily": {}, "30": {}, "120": {}, "names": {}, "prices": {},
           "day_range": {}, "ts": 0.0, "scanning": False, "progress": "尚未扫描"}
-_status = {"scan": "", "iv": ""}
+_status = {"scan": ""}
 
 
 # ---------------------------------------------------------------- 月线聚合
@@ -189,7 +188,7 @@ def build_data(periods, band_thr, amp_mult, pct):
     amp = ms.amplitude_lines(state, amp_mult)
 
     # IV 报告（按滑杆百分位过滤，读取缓存不联网）
-    below, weak, focus = [], [], []
+    below, weak, focus, iv_map = [], [], [], {}
     iv_meta = {"latest_date": "", "real_date": ""}
     try:
         import iv_scan
@@ -197,6 +196,12 @@ def build_data(periods, band_thr, amp_mult, pct):
         below = report[0]
         weak = [it["prod"] for it in report[1]]
         iv_meta = report[2]
+        # 全量IV映射（供【二】【三】清单附加隐波数据，读取缓存不联网）
+        cfg100 = dict(cfg2)
+        cfg100["iv"] = dict(cfg2.get("iv", {}), percentile=100)
+        iv_map = {it["prod"]: {"iv": it.get("iv"), "rank": it.get("rank"),
+                               "exp": it.get("exp"), "dte": it.get("dte")}
+                  for it in iv_scan.build_report(cfg100)[0]}
         for pkey in periods:
             grp = []
             for it in sorted(below, key=lambda x: x["rank"]):
@@ -224,7 +229,7 @@ def build_data(periods, band_thr, amp_mult, pct):
         "band_thr": band_thr, "amp_mult": amp_mult, "pct": pct,
         "sections": sections, "band": band, "amp": amp,
         "focus": focus, "below": below, "weak": weak,
-        "iv_meta": iv_meta, "status": _status,
+        "iv_meta": iv_meta, "iv_map": iv_map, "status": _status,
         # 静态页面（GitHub Pages）本地计算所需的原始数据
         "results": res,
         "names": _cache["names"],
@@ -306,12 +311,12 @@ footer{color:var(--dim);font-size:11px;margin-top:24px;text-align:center}
     <label>出轨判定周期（可多选，默认日线）</label>
     <div class="chk" id="periods"></div>
   </div>
-  <div><label>带宽阈值（第二部分）<span class="val" id="v-band"></span></label>
+  <div><label>带宽阈值（第四部分）<span class="val" id="v-band"></span></label>
     <input type="range" id="s-band" min="1" max="20" step="0.5" value="4"></div>
   <div><label>带宽 ÷ 日内振幅（第三部分）<span class="val" id="v-mult"></span></label>
     <input type="range" id="s-mult" min="1" max="20" step="0.5" value="2"></div>
   <div><label>IV Rank 百分位阈值（第五部分）<span class="val" id="v-pct"></span></label>
-    <input type="range" id="s-pct" min="0" max="100" step="5" value="25"></div>
+    <input type="range" id="s-pct" min="0" max="100" step="5" value="30"></div>
 </div>
 <div class="bar">
   <button onclick="doRefresh(this)">⟳ 刷新</button>
@@ -323,11 +328,12 @@ footer{color:var(--dim);font-size:11px;margin-top:24px;text-align:center}
 <footer>数据仅供研究参考 · 与推送逻辑同源（本地实时计算）· 本地端口 8899</footer>
 <script>
 const PERIODS=[["30","30分钟"],["120","2小时"],["daily","日线"],["weekly","周线"],["monthly","月线"]];
-let P=JSON.parse(localStorage.getItem("fm_periods")||'["daily"]');
-if(!P.length)P=["daily"];
+let P=JSON.parse(localStorage.getItem("fm_periods_v2")||'["120","daily","weekly"]');
+if(!P.length)P=["120","daily","weekly"];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const rkCls=r=>r==null?'none':r<10?'lo':r<25?'mid':'';
 const rkTxt=r=>r==null?'暂缺':r+'%';
+const ivTag=(s,map)=>{let m=s.match(/\(([^()]+)\)/);let prod=m?m[1]:(s.replace(/^-\s*/,'').split(/\s+/)[0]||'');const it=(map||{})[prod];if(!it||it.rank==null)return '<span class="tag dim">IV 暂缺</span>';return `<span class="tag">IV ${it.iv}%</span><span class="tag">Rank ${it.rank}%</span>${it.dte!=null?`<span class="tag">剩${it.dte}天</span>`:''}`;};
 
 // 初始化控件
 document.getElementById('periods').innerHTML=PERIODS.map(([k,n])=>
@@ -335,7 +341,7 @@ document.getElementById('periods').innerHTML=PERIODS.map(([k,n])=>
 document.querySelectorAll('#periods input').forEach(cb=>cb.onchange=()=>{
   P=[...document.querySelectorAll('#periods input:checked')].map(c=>c.value);
   if(!P.length){cb.checked=true;P=[cb.value];}
-  localStorage.setItem('fm_periods',JSON.stringify(P));load();});
+  localStorage.setItem('fm_periods_v2',JSON.stringify(P));load();});
 function bindSlider(id,vid,fmt){const s=document.getElementById(id),v=document.getElementById(vid);
   v.textContent=fmt(s.value);
   s.oninput=()=>{v.textContent=fmt(s.value)};
@@ -375,11 +381,7 @@ function render(d){
   if(d.pending){return;}   // 首次扫描未完成，等待轮询
   let h='';
   h+=`<div class="card">${focusHtml(d)}</div>`;
-  h+=`<div class="card"><h2>【二】日线布林带小于 ${d.band_thr}%<span class="n">共 ${d.band.length} 个</span></h2>`+
-     (d.band.length?d.band.map(s=>`<div class="row"><div>${esc(s)}</div></div>`).join(''):'<div class="dim">无</div>')+'</div>';
-  h+=`<div class="card"><h2>【三】日线布林带小于 ${d.amp_mult} 倍日内振幅<span class="n">共 ${d.amp.length} 个</span></h2>`+
-     (d.amp.length?d.amp.map(s=>`<div class="row"><div>${esc(s)}</div></div>`).join(''):'<div class="dim">无</div>')+'</div>';
-  h+=`<div class="card"><h2>【四】出轨品种<span class="n">轨外 ${d.out_count} 项</span></h2>`;
+  h+=`<div class="card"><h2>【二】出轨品种<span class="n">轨外 ${d.out_count} 项</span></h2>`;
   d.sections.forEach(s=>{
     h+=`<div class="grp"><div class="t">${esc(s.period)}（${esc(s.desc)}）</div>`;
     if(s.above.length)h+=s.above.map(x=>`<div class="row"><div><span class="tag up">上轨之上</span>${esc(x)}</div></div>`).join('');
@@ -387,6 +389,10 @@ function render(d){
     if(!s.above.length&&!s.below.length)h+='<div class="dim">无轨外品种</div>';
     h+='</div>';});
   h+='</div>';
+  h+=`<div class="card"><h2>【三】日线布林带小于 ${d.amp_mult} 倍日内振幅<span class="n">共 ${d.amp.length} 个</span></h2>`+
+     (d.amp.length?d.amp.map(s=>`<div class="row"><div>${esc(s)} ${ivTag(s,d.iv_map)}</div></div>`).join(''):'<div class="dim">无</div>')+'</div>';
+  h+=`<div class="card"><h2>【四】日线布林带小于 ${d.band_thr}%<span class="n">共 ${d.band.length} 个</span></h2>`+
+     (d.band.length?d.band.map(s=>`<div class="row"><div>${esc(s)} ${ivTag(s,d.iv_map)}</div></div>`).join(''):'<div class="dim">无</div>')+'</div>';
   h+=`<div class="card"><h2>【五】低波品种（IV Rank &lt; ${d.pct}%）<span class="n">共 ${d.below.length} 个，按Rank升序</span></h2>`+
      (d.below.length?ivTable(d.below):'<div class="dim">无</div>');
   if(d.weak.length)h+=`<div class="dim" style="margin-top:8px">暂无OpenVlab Rank（下轮补抓）：${esc(d.weak.join(', '))}</div>`;
@@ -440,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
                 periods = ["daily"]
             band = min(20.0, max(1.0, float(q.get("band", [4])[0])))
             mult = min(20.0, max(1.0, float(q.get("mult", [2])[0])))
-            pct = min(100.0, max(0.0, float(q.get("pct", [25])[0])))
+            pct = min(100.0, max(0.0, float(q.get("pct", [30])[0])))
             # K线过期则后台刷新（有旧数据先返回旧数据）
             refresh_async(force=False)
             data = build_data(periods, band, mult, pct)
