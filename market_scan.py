@@ -221,23 +221,28 @@ def fmt_line(prod, name, price, upper, lower, pos):
 def build_sections(blocks, cfg):
     """blocks: [(period_key, above_lines, below_lines)] -> 消息正文
 
-    三个周期都会出现在推送里；某周期无轨外品种时明确标注「无」，
-    便于确认该周期确实扫描过。
+    三个周期都会出现在推送里，日线优先展示；每周期明确标注
+    出轨数量，无轨外品种时标「无」，避免把周线/2小时的出轨误读成日线。
     """
+    order = {"daily": 0, "120": 1, "weekly": 2}
+    blocks = sorted(blocks, key=lambda b: order.get(b[0], 9))
     parts = []
     desc = f"布林({cfg['boll_window']},{cfg['boll_ndev']})"
     for pkey, above, below in blocks:
-        seg = [f"**{period_label(pkey)}**（{desc}）"]
+        label = period_label(pkey)
+        n_ab, n_be = len(above), len(below)
+        seg = [f"◆ {label}出轨 {n_ab + n_be} 个"
+               f"（上轨 {n_ab} / 下轨 {n_be}，{desc}）"]
         if above:
-            seg.append("上轨之上：\n\n" + "\n\n".join("- " + x for x in above))
+            seg.append("[上轨之上]\n" + "\n".join("- " + x for x in above))
         if below:
-            seg.append("下轨之下：\n\n" + "\n\n".join("- " + x for x in below))
+            seg.append("[下轨之下]\n" + "\n".join("- " + x for x in below))
         if not above and not below:
             seg.append("无轨外品种")
-        parts.append("\n\n".join(seg))
+        parts.append("\n".join(seg))
     if not parts:
         parts.append("全部品种均在布林轨道内（当前无轨外品种）")
-    parts.append(f"\n时间 {datetime.now():%Y-%m-%d %H:%M}")
+    parts.append(f"时间 {datetime.now():%Y-%m-%d %H:%M}")
     return "\n\n".join(parts)
 
 
