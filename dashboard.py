@@ -69,7 +69,11 @@ def _do_refresh():
     try:
         session = requests.Session()
         products = ms.fetch_products(session)
-        targets = sorted(products)
+        scan_cfg = ms.load_cfg().get("scan", {})
+        exclude = {str(p).upper() for p in scan_cfg.get("exclude_products", [])}
+        # 只监控有对应期权的商品期货（配置 option_products 白名单）
+        targets = sorted(p for p in products
+                         if p not in exclude and ms.option_enabled(p, scan_cfg))
         _status["scan"] = f"扫描中…（{len(targets)}个品种，约1分钟）"
 
         names = ms.fetch_names(targets, session)
