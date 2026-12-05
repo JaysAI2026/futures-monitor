@@ -57,7 +57,7 @@ footer{color:var(--dim);font-size:11px;margin-top:20px;text-align:center}
 <div class="err" id="err" style="display:none"></div>
 <div class="ctl">
   <div><label>出轨判定周期（默认日线）</label><div class="chk" id="periods"></div></div>
-  <div><label>带宽阈值（第二部分）<span class="val" id="v-band"></span></label>
+  <div><label>带宽阈值（第四部分）<span class="val" id="v-band"></span></label>
     <input type="range" id="s-band" min="1" max="20" step="0.5" value="4"></div>
   <div><label>带宽 ÷ 日内振幅（第三部分）<span class="val" id="v-mult"></span></label>
     <input type="range" id="s-mult" min="1" max="20" step="0.5" value="2"></div>
@@ -69,7 +69,7 @@ footer{color:var(--dim);font-size:11px;margin-top:20px;text-align:center}
 <script>
 // 页面版本检测：浏览器缓存旧版时自动强制刷新（每次部署改VER即可）
 (function(){
-  var VER='v20261121e';
+  var VER='v20261205a';
   try{
     if(location.search.indexOf('v=')<0 && localStorage.getItem('page_ver')!==VER){
       fetch(location.pathname+'?v='+VER).then(function(r){return r.text();})
@@ -105,7 +105,7 @@ bindSlider('s-pct','v-pct',x=>x+'%');
 const tagOf=prod=>{const nm=(D.names||{})[prod];return nm&&nm!==prod?`${nm}(${prod})`:prod;};
 const ivOf=prod=>{const it=(D.iv_all||[]).find(x=>x.prod===prod);return it&&it.rank!=null?` | IV ${it.iv}% Rank ${it.rank}%${it.dte!=null?' 剩'+it.dte+'天':''}`:' | IV 暂缺';};
 
-function computeBand(thr){      // 【二】带宽百分比清单
+function computeBand(thr){      // 【四】带宽百分比清单
   const rows=[];
   for(const key in D.results){const[pk,prod]=key.split('|');if(pk!=='daily')continue;
     const[pos,price,upper,mid,lower]=D.results[key];
@@ -132,7 +132,7 @@ function computeFocus(below){   // 【一】出轨∩低波，按所选周期分
       if(!v||(v[0]!=='above'&&v[0]!=='below'))continue;
       items.push({...it,pos:v[0]==='above'?'上轨之上':'下轨之下',price:v[1]});}
     return{period:PL[pk],count:items.length,items};});}
-function computeSections(){     // 【四】轨外清单（按所选周期）
+function computeSections(){     // 【二】轨外清单（按所选周期）
   const grouped={};
   for(const key in D.results){const[pk,prod]=key.split('|');
     (grouped[pk]=grouped[pk]||[]).push([prod,D.results[key]]);}
@@ -159,17 +159,17 @@ function render(){
     h+=g.count?g.items.map(it=>`<div class="row"><b>${esc(it.name)}</b><span class="dim">(${esc(it.prod)}${esc(it.exp||'')})</span> <span class="tag ${it.pos==='上轨之上'?'up':'dn'}">${esc(it.pos)}</span><span class="tag">IV ${it.iv}%</span><span class="tag">Rank ${it.rank}%</span> <span class="dim mono">现价 ${num(it.price)}${it.dte!=null?' | '+it.dte+'天到期':''}</span></div>`).join(''):'<div class="dim">无</div>';
     h+='</div>';});
   h+='</div>';
-  h+=`<div class="card"><h2>【二】日线布林带小于 ${document.getElementById('s-band').value}%（共${band.length}个）</h2>`+
-    (band.length?band.map(r=>`<div class="row">${esc(r.tag)} ${num(r.price)} | 带宽 ${r.width.toFixed(2)}%${ivOf(r.prod)}</div>`).join(''):'<div class="dim">无</div>')+'</div>';
-  h+=`<div class="card"><h2>【三】日线布林带小于 ${document.getElementById('s-mult').value}倍振幅（共${amp.length}个）</h2>`+
-    (amp.length?amp.map(r=>`<div class="row">${esc(r.tag)} ${num(r.price)} | 带宽 ${num(r.band)}（日内振幅 ${num(r.amp)}，${r.ratio.toFixed(2)}倍）${ivOf(r.prod)}</div>`).join(''):'<div class="dim">无</div>')+'</div>';
-  h+=`<div class="card"><h2>【四】出轨品种<span class="n">轨外 ${cnt} 项</span></h2>`;
+  h+=`<div class="card"><h2>【二】出轨品种<span class="n">轨外 ${cnt} 项</span></h2>`;
   sections.forEach(s=>{h+=`<div class="grp"><div class="t">${esc(s.period)}（${esc(s.desc)}）</div>`;
     s.above.forEach(x=>h+=`<div class="row"><span class="tag up">上轨之上</span>${esc(x)}</div>`);
     s.below.forEach(x=>h+=`<div class="row"><span class="tag dn">下轨之下</span>${esc(x)}</div>`);
     if(!s.above.length&&!s.below.length)h+='<div class="dim">无轨外品种</div>';
     h+='</div>';});
   h+='</div>';
+  h+=`<div class="card"><h2>【三】日线布林带小于 ${document.getElementById('s-mult').value}倍振幅（共${amp.length}个）</h2>`+
+    (amp.length?amp.map(r=>`<div class="row">${esc(r.tag)} ${num(r.price)} | 带宽 ${num(r.band)}（日内振幅 ${num(r.amp)}，${r.ratio.toFixed(2)}倍）${ivOf(r.prod)}</div>`).join(''):'<div class="dim">无</div>')+'</div>';
+  h+=`<div class="card"><h2>【四】日线布林带小于 ${document.getElementById('s-band').value}%（共${band.length}个）</h2>`+
+    (band.length?band.map(r=>`<div class="row">${esc(r.tag)} ${num(r.price)} | 带宽 ${r.width.toFixed(2)}%${ivOf(r.prod)}</div>`).join(''):'<div class="dim">无</div>')+'</div>';
   h+=`<div class="card"><h2>【五】低波品种（IV Rank &lt; ${pct}%）<span class="n">共${below.length}个，Rank升序</span></h2>`+
     (below.length?`<table><tr><th>品种</th><th>IV</th><th>IV Rank</th><th>剩余</th></tr>`+
       below.map(it=>`<tr><td><b>${esc(it.name)}</b><span class="dim">(${esc(it.prod)}${esc(it.exp||'')})</span></td><td class="iv">${it.iv}%</td><td>${it.rank}%<div class="bar-out"><div class="bar-in" style="width:${Math.min(it.rank,100)}%"></div></div></td><td class="dim">${it.dte!=null?it.dte+'天':''}</td></tr>`).join('')+'</table>'
