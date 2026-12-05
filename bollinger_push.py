@@ -86,8 +86,11 @@ def fetch_kline(symbol, period, session):
     data = json.loads(m.group(1))
     if not data:
         raise ValueError(f"无K线数据（合约代码 {symbol} 可能不存在）")
-    return [(d["d"], float(d["o"]), float(d["h"]),
+    bars = [(d["d"], float(d["o"]), float(d["h"]),
              float(d["l"]), float(d["c"])) for d in data]
+    # 数据源偶尔返回时间戳在未来的幽灵K线（如夜盘归属错误），剔除
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return [b for b in bars if b[0] <= now]
 
 
 def fetch_names(symbols, session):
@@ -128,8 +131,11 @@ def fetch_daily_kline(symbol, session, keep=150):
     if not data:
         raise ValueError(f"无日线数据（{symbol} 可能不存在）")
     data = data[-keep:]
-    return [(d["d"], float(d["o"]), float(d["h"]),
+    bars = [(d["d"], float(d["o"]), float(d["h"]),
              float(d["l"]), float(d["c"])) for d in data]
+    # 夜盘归属下一交易日时，日线可能出现"未来日期"的K线，剔除
+    today = datetime.now().strftime("%Y-%m-%d")
+    return [b for b in bars if b[0] <= today]
 
 
 def fetch_name(symbol, session):
