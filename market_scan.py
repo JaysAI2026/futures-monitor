@@ -142,7 +142,8 @@ def fetch_products(session):
             cur = products.get(prod)
             if cur is None or vol > cur["vol"]:
                 products[prod] = {"price": price, "vol": vol,
-                                  "sym": _sina_symbol(dm)}
+                                  "sym": _sina_symbol(dm),
+                                  "contract": str(dm).upper()}
     return products
 
 
@@ -232,8 +233,10 @@ def judge(closes, price, cfg):
 
 
 # ---------------------------------------------------------------- 消息构造
-def fmt_line(prod, name, price, upper, lower, pos):
+def fmt_line(prod, name, price, upper, lower, pos, contract=None):
     tag = f"{name}({prod})" if name and name != prod else prod
+    if contract:
+        tag += f" {contract}"
     if pos == "above":
         pct = (price / upper - 1) * 100
         return f"{tag} {price:g} | 上轨 {upper:.2f}（高出 {pct:.2f}%）"
@@ -358,6 +361,8 @@ def scan_once(cfg, state, session, notify=True):
         f"（{'/'.join(period_label(p) for p in periods)}）")
 
     names = fetch_names(targets, session)
+    contracts = {p: (products[p].get("contract") or products[p].get("sym") or f"{p}0")
+                 for p in products}
 
     # (周期, 品种) -> (pos, price, upper, mid, lower)
     results = {}
@@ -410,8 +415,8 @@ def scan_once(cfg, state, session, notify=True):
         for (k, prod), (pos, price, upper, mid, lower) in sorted(results.items()):
             if k != pkey:
                 continue
-            line = fmt_line(prod, names.get(prod, ""), price, upper, lower, pos) \
-                if pos != "inside" else None
+            line = fmt_line(prod, names.get(prod, ""), price, upper, lower, pos,
+                            contracts.get(prod)) if pos != "inside" else None
             old = pos_map.get(prod, "inside")
             if pos != "inside" and old != pos:
                 (new_above if pos == "above" else new_below).append(line)
@@ -431,6 +436,7 @@ def scan_once(cfg, state, session, notify=True):
 
     state["_last_results"] = {f"{k[0]}|{k[1]}": list(v) for k, v in results.items()}
     state["_names"] = names
+    state["_contracts"] = contracts
     state["_updated"] = time.time()
 
     # 日线触轨即时提醒：价格突破上轨/跌破下轨时立即推送（首次扫描只建基线）
@@ -476,6 +482,7 @@ def snapshot_blocks(state, cfg):
     """从最近一轮扫描结果生成三周期 blocks"""
     res = state.get("_last_results") or {}
     names = state.get("_names") or {}
+    contracts = state.get("_contracts") or {}
     periods = get_periods(cfg)
     grouped = {}
     for key, val in res.items():
@@ -485,7 +492,8 @@ def snapshot_blocks(state, cfg):
     for pkey in periods:
         above, below = [], []
         for prod, (pos, price, upper, mid, lower) in sorted(grouped.get(pkey, [])):
-            line = fmt_line(prod, names.get(prod, ""), price, upper, lower, pos)
+            line = fmt_line(prod, names.get(prod, ""), price, upper, lower, pos,
+                            contracts.get(prod))
             if pos == "above":
                 above.append(line)
             elif pos == "below":
@@ -498,6 +506,7 @@ def bandwidth_lines(state, cfg, thr_pct):
     """日线布林带收窄清单：(上轨-下轨)/价格 ≤ thr_pct% 的品种，按带宽升序"""
     res = state.get("_last_results") or {}
     names = state.get("_names") or {}
+    contracts = state.get("_contracts") or {}
     rows = []
     for key, val in res.items():
         pkey, prod = key.split("|", 1)
@@ -514,6 +523,9 @@ def bandwidth_lines(state, cfg, thr_pct):
     for width, prod, price in rows:
         nm = names.get(prod, "")
         tag = f"{nm}({prod})" if nm and nm != prod else prod
+        contract = contracts.get(prod)
+        if contract:
+            tag += f" {contract}"
         out.append(f"- {tag} {price:g} | 带宽 {width:.2f}%")
     return out
 
@@ -522,6 +534,7 @@ def amplitude_lines(state, mult):
     """第三部分清单：日线布林带宽 < 日内振幅×mult 的品种，按带宽/振幅升序"""
     res = state.get("_last_results") or {}
     names = state.get("_names") or {}
+    contracts = state.get("_contracts") or {}
     day_rng = state.get("_day_range") or {}
     rows = []
     for key, val in res.items():
@@ -543,6 +556,9 @@ def amplitude_lines(state, mult):
     for ratio, prod, price, band, amp, hi, lo in rows:
         nm = names.get(prod, "")
         tag = f"{nm}({prod})" if nm and nm != prod else prod
+        contract = contracts.get(prod)
+        if contract:
+            tag += f" {contract}"
         out.append(f"- {tag} {price:g} | 带宽 {band:g}（日内振幅 {amp:g}，"
                    f"{ratio:.2f}倍）")
     return out
@@ -648,6 +664,7 @@ def maybe_scheduled_push(cfg, state, session):
         fresh = load_state()
         fresh["_last_results"] = state.get("_last_results")
         fresh["_names"] = state.get("_names")
+        fresh["_contracts"] = state.get("_contracts")
         state.clear()
         state.update(fresh)
     except Exception:
@@ -693,6 +710,7 @@ def maybe_scheduled_push(cfg, state, session):
 def push_summary(state, cfg):
     res = state.get("_last_results") or {}
     names = state.get("_names") or {}
+    contracts = state.get("_contracts") or {}
     periods = get_periods(cfg)
     grouped = {}
     for key, val in res.items():
@@ -704,7 +722,8 @@ def push_summary(state, cfg):
         for prod, (pos, price, upper, mid, lower) in sorted(grouped.get(pkey, [])):
             if pos != "above" and pos != "below":
                 continue
-            line = fmt_line(prod, names.get(prod, ""), price, upper, lower, pos)
+            line = fmt_line(prod, names.get(prod, ""), price, upper, lower, pos,
+                            contracts.get(prod))
             (above if pos == "above" else below).append(line)
         blocks.append((pkey, above, below))
     total = sum(len(b[1]) + len(b[2]) for b in blocks)
