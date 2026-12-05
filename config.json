@@ -5,7 +5,7 @@
   "period_minutes": 15,
   "boll_window": 20,
   "boll_ndev": 2,
-  "boll_ddof": 0,
+  "boll_ddof": 1,
   "realtime_bar": true,
   "poll_interval_seconds": 30,
   "notify_cooldown_minutes": 60,
