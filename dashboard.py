@@ -32,7 +32,7 @@ PERIOD_LIST = [("30", "30分钟"), ("120", "2小时"), ("daily", "日线"),
 PERIOD_LABELS = dict(PERIOD_LIST)
 
 _lock = threading.Lock()
-_cache = {"daily": {}, "30": {}, "120": {}, "names": {}, "prices": {},
+_cache = {"daily": {}, "30": {}, "120": {}, "names": {}, "contracts": {}, "prices": {},
           "day_range": {}, "ts": 0.0, "scanning": False, "progress": "尚未扫描"}
 _status = {"scan": ""}
 
@@ -93,6 +93,8 @@ def _do_refresh():
 
         # 用主力具体合约（如 RM2701）取K线，与现价同一合约，避免连续合约错配
         syms = {p: (products[p].get("sym") or f"{p}0") for p in targets}
+        contracts = {p: (products[p].get("contract") or products[p].get("sym") or f"{p}0")
+                     for p in targets}
         daily = fetch_many(lambda p, s: ms.fetch_daily_kline(syms[p], s, DAILY_KEEP))
         k30 = fetch_many(lambda p, s: ms.fetch_kline(syms[p], 30, s))
         k120 = fetch_many(lambda p, s: ms.fetch_kline(syms[p], 120, s))
@@ -100,7 +102,7 @@ def _do_refresh():
         day_range = {p: (b[-1][2], b[-1][3]) for p, b in daily.items() if b}
         with _lock:
             _cache.update({"daily": daily, "30": k30, "120": k120,
-                           "names": names, "prices": prices,
+                           "names": names, "contracts": contracts, "prices": prices,
                            "day_range": day_range, "ts": time.time(),
                            "scanning": False,
                            "progress": f"完成 {datetime.now():%H:%M:%S}（{len(daily)}个品种）"})
@@ -166,8 +168,9 @@ def build_data(periods, band_thr, amp_mult, pct):
     cfg2.setdefault("iv", {})["percentile"] = pct
 
     res = compute_results(periods)
+    contracts = _cache.get("contracts") or {}
     state = {"_last_results": res, "_names": _cache["names"],
-             "_day_range": _cache["day_range"]}
+             "_contracts": contracts, "_day_range": _cache["day_range"]}
 
     # 轨外清单（手动分组，支持monthly等任意周期）
     grouped = {}
@@ -180,7 +183,7 @@ def build_data(periods, band_thr, amp_mult, pct):
         for prod, val in sorted(grouped.get(pkey, [])):
             pos, price, upper, mid, lower = val
             line = ms.fmt_line(prod, _cache["names"].get(prod, ""),
-                               price, upper, lower, pos)
+                               price, upper, lower, pos, contracts.get(prod))
             if pos == "above":
                 above.append(line)
             elif pos == "below":
@@ -200,6 +203,10 @@ def build_data(periods, band_thr, amp_mult, pct):
         import iv_scan
         report = iv_scan.build_report(cfg2)
         below = report[0]
+        for it in below:
+            ctr = contracts.get(it["prod"])
+            if ctr and ctr not in it.get("name", ""):
+                it["name"] = f"{it['name']} {ctr}"
         weak = [it["prod"] for it in report[1]]
         iv_meta = report[2]
         # 全量IV映射（供【二】【三】清单附加隐波数据，读取缓存不联网）
@@ -214,7 +221,11 @@ def build_data(periods, band_thr, amp_mult, pct):
                 val = res.get(f"{pkey}|{it['prod']}")
                 if not val or val[0] not in ("above", "below"):
                     continue
-                grp.append({"name": it["name"], "prod": it["prod"],
+                nm = it["name"]
+                ctr = contracts.get(it["prod"])
+                if ctr and ctr not in nm:
+                    nm = f"{nm} {ctr}"
+                grp.append({"name": nm, "prod": it["prod"],
                             "exp": it["exp"],
                             "pos": "上轨之上" if val[0] == "above" else "下轨之下",
                             "price": val[1], "iv": it["iv"], "rank": it["rank"],
@@ -239,6 +250,7 @@ def build_data(periods, band_thr, amp_mult, pct):
         # 静态页面（GitHub Pages）本地计算所需的原始数据
         "results": res,
         "names": _cache["names"],
+        "contracts": contracts,
         "day_range": _cache["day_range"],
         "boll_window": cfg.get("boll_window"),
         "boll_ndev": cfg.get("boll_ndev"),
