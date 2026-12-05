@@ -395,7 +395,43 @@ def scan_once(cfg, state, session, notify=True):
     state["_last_results"] = {f"{k[0]}|{k[1]}": list(v) for k, v in results.items()}
     state["_names"] = names
     state["_updated"] = time.time()
+
+    # 日线触轨即时提醒：价格突破上轨/跌破下轨时立即推送（首次扫描只建基线）
+    if notify:
+        _push_daily_breakout(cfg, state, blocks_new)
+
     save_state(state)
+
+
+def _push_daily_breakout(cfg, state, blocks_new):
+    """日线布林轨触轨即时提醒。
+
+    blocks_new: [(period_key, new_above, new_below), ...]
+    仅取日线周期的新触发（轨道内→突破上轨/跌破下轨），首次扫描只建立基线
+    不推送（避免把历史在轨外品种误报为新触发）；带冷却防止日内反复穿越刷屏。
+    """
+    baseline = state.get("_breakout_baseline")
+    if not baseline:
+        state["_breakout_baseline"] = True
+        log("触轨提醒：首次扫描建立基线，暂不推送")
+        return
+    daily_new = next((b for b in blocks_new if b[0] == "daily"), None)
+    if not daily_new:
+        return
+    _, new_above, new_below = daily_new
+    n = len(new_above) + len(new_below)
+    if n == 0:
+        return
+    cd = int(cfg.get("scan", {}).get("breakout_cooldown_minutes", 30))
+    last = state.get("_breakout_pushed_at", 0)
+    if time.time() - last < cd * 60:
+        log(f"触轨提醒冷却中（{cd}分钟内仅推一次），本次 {n} 个新触发跳过")
+        return
+    title = f"触轨提醒：{n} 个品种突破日线布林轨"
+    body = build_sections([("daily", new_above, new_below)], cfg)
+    push_wechat(title, body, dict(cfg.get("push", {})))
+    state["_breakout_pushed_at"] = time.time()
+    log(f"已推送触轨提醒：{title}（{n} 个品种）")
 
 
 # ---------------------------------------------------------------- 定时推送
@@ -475,15 +511,17 @@ def amplitude_lines(state, mult):
     return out
 
 
-def build_push_message(cfg, state, session):
+def build_push_message(cfg, state, session, do_scan=True):
     """执行一轮扫描并组装完整播报消息，返回 (标题, 正文)。
 
     本地定时推送与云端云函数共用同一套组装逻辑。
+    do_scan=False 时复用已扫描的 state（调用方已执行 scan_once）。
     """
-    try:
-        scan_once(cfg, state, session, notify=False)
-    except Exception as e:
-        log(f"定时推送前扫描异常: {e}")
+    if do_scan:
+        try:
+            scan_once(cfg, state, session, notify=False)
+        except Exception as e:
+            log(f"定时推送前扫描异常: {e}")
 
     blocks = snapshot_blocks(state, cfg)
     cnt = sum(len(b[1]) + len(b[2]) for b in blocks)
