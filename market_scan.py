@@ -32,7 +32,7 @@ STATE_PATH = os.path.join(BASE_DIR, "scan_state.json")
 
 LIST_URL = ("https://futsseapi.eastmoney.com/list/{market}"
             "?orderBy=dm&sort=asc&pageSize=500&pageIndex=0")
-MARKETS = (113, 114, 115, 142)   # 上期所/大商所/郑商所/上期能源
+MARKETS = (113, 114, 115, 142, 225)   # 上期所/大商所/郑商所/上期能源/广期所
 
 PERIOD_LABELS = {
     "daily": "日线", "weekly": "周线",
@@ -90,6 +90,13 @@ def period_label(key):
 
 
 # ---------------------------------------------------------------- 品种列表
+def option_enabled(prod, scan_cfg):
+    """品种是否有对应期权（配置了 option_products 白名单时按白名单过滤）"""
+    whitelist = {str(p).upper()
+                 for p in (scan_cfg.get("option_products") or [])}
+    return not whitelist or str(prod).upper() in whitelist
+
+
 def _sina_symbol(dm):
     """东财合约代码 -> 新浪K线代码。
 
@@ -343,8 +350,10 @@ def scan_once(cfg, state, session, notify=True):
         log("品种列表为空，跳过本轮")
         return
     targets = [p for p in products
-               if p not in exclude and (include and p in include
-                                        or products[p]["vol"] >= min_vol)]
+               if p not in exclude
+               and option_enabled(p, scan_cfg)
+               and (include and p in include
+                    or products[p]["vol"] >= min_vol)]
     log(f"本轮扫描 {len(targets)} 个品种 × {len(periods)} 个周期"
         f"（{'/'.join(period_label(p) for p in periods)}）")
 
