@@ -90,6 +90,21 @@ def period_label(key):
 
 
 # ---------------------------------------------------------------- 品种列表
+def _sina_symbol(dm):
+    """东财合约代码 -> 新浪K线代码。
+
+    rb2705 -> RB2705（上期所/大商所/能源，4位年月）；
+    RM701  -> RM2701（郑商所3位年月码，首位为年份个位，补 '2'）
+    """
+    m = re.match(r"^([a-zA-Z]+)(\d+)$", str(dm))
+    if not m:
+        return None
+    letters, digits = m.group(1).upper(), m.group(2)
+    if len(digits) == 3:
+        digits = "2" + digits
+    return letters + digits
+
+
 def fetch_products(session):
     """返回 {品种: {price, vol}}，取每个品种成交量最大的合约作为代表"""
     products = {}
@@ -119,7 +134,8 @@ def fetch_products(session):
                 price = None
             cur = products.get(prod)
             if cur is None or vol > cur["vol"]:
-                products[prod] = {"price": price, "vol": vol}
+                products[prod] = {"price": price, "vol": vol,
+                                  "sym": _sina_symbol(dm)}
     return products
 
 
@@ -277,11 +293,17 @@ def push_alert(title, blocks, cfg, state=None):
 
 
 # ---------------------------------------------------------------- 扫描一轮
-def fetch_daily_map(targets, session, cfg):
+def _sym_of(products, p):
+    """品种对应的新浪K线代码（具体主力合约），缺失则回退连续合约 {P}0"""
+    return (products.get(p) or {}).get("sym") or f"{p}0"
+
+
+def fetch_daily_map(targets, session, cfg, products=None):
     keep = max(cfg["boll_window"] * 5 + 20, 150)
+    products = products or {}
     out = {}
     with ThreadPoolExecutor(max_workers=cfg.get("scan", {}).get("max_workers", 6)) as ex:
-        futs = {ex.submit(fetch_daily_kline, f"{p}0", session, keep): p
+        futs = {ex.submit(fetch_daily_kline, _sym_of(products, p), session, keep): p
                 for p in targets}
         for fut in as_completed(futs):
             prod = futs[fut]
@@ -293,10 +315,11 @@ def fetch_daily_map(targets, session, cfg):
     return out
 
 
-def fetch_min_map(targets, minutes, session, cfg):
+def fetch_min_map(targets, minutes, session, cfg, products=None):
+    products = products or {}
     out = {}
     with ThreadPoolExecutor(max_workers=cfg.get("scan", {}).get("max_workers", 6)) as ex:
-        futs = {ex.submit(fetch_kline, f"{p}0", minutes, session): p
+        futs = {ex.submit(fetch_kline, _sym_of(products, p), minutes, session): p
                 for p in targets}
         for fut in as_completed(futs):
             prod = futs[fut]
@@ -330,7 +353,7 @@ def scan_once(cfg, state, session, notify=True):
     # (周期, 品种) -> (pos, price, upper, mid, lower)
     results = {}
     rt = bool(cfg.get("realtime_bar", True))
-    daily_map = fetch_daily_map(targets, session, cfg)
+    daily_map = fetch_daily_map(targets, session, cfg, products)
 
     # 日内振幅：日线最后一根K线的（高-低），供「带宽 vs 振幅」筛选
     state["_day_range"] = {prod: (bars[-1][2], bars[-1][3])
@@ -357,7 +380,7 @@ def scan_once(cfg, state, session, notify=True):
         if pkey in ("daily", "weekly"):
             continue
         minutes = int(pkey)
-        min_map = fetch_min_map(list(daily_map), minutes, session, cfg)
+        min_map = fetch_min_map(list(daily_map), minutes, session, cfg, products)
         for prod, bars in min_map.items():
             if len(bars) < 2:
                 continue
