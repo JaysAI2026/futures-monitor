@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      OPENVLAB_KEY: ${{ secrets.OPENVLAB_KEY }}
       TZ: Asia/Shanghai
     steps:
       - uses: actions/checkout@v4
